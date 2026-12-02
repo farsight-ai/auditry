@@ -53,9 +53,6 @@ dev = [
     # tests/test_server_logging.py starts uvicorn's real logging config, the
     # thing auditry's server-logger handling has to survive.
     "uvicorn>=0.30.0",
-    # tests/test_sentry.py runs Sentry's logging integration against auditry's
-    # records. auditry itself never imports it. 2.x is what services run.
-    "sentry-sdk>=2.0.0,<3",
     "mypy>=1.0.0",
     # Pinned rather than floated: CI, pre-commit and every developer have to
     # agree on what counts as a violation. Bump here and the workflows follow,

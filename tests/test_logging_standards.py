@@ -99,20 +99,81 @@ class TestRootSchema:
         for line in lines:
             json.loads(line)  # every line parses independently
 
-    def test_other_handlers_read_the_event_name_only(self, capsys):
-        # Whatever else reads the stdlib record (Sentry's logging integration,
-        # caplog, another handler) gets the event name, not the unredacted fields.
-        logger, _ = configure_and_capture(capsys, service="s")
-        records = []
+
+class TestStdlibRecord:
+    """What a reader of the stdlib record other than auditry's formatter gets:
+    Sentry's logging integration, caplog, any other handler."""
+
+    @pytest.fixture
+    def read_records(self):
+        """Call it to configure logging and collect every record root hands to a
+        second handler. Configured in the test itself, like the rest of this
+        module: a handler configured during fixture setup loses capsys's stdout."""
+        read = []
         reader = logging.Handler()
-        reader.emit = records.append
-        logging.getLogger().addHandler(reader)
+        reader.emit = read.append
+
+        def start():
+            configure_logging(service="s")
+            logging.getLogger().addHandler(reader)
+            return read
+
+        yield start
+        logging.getLogger().removeHandler(reader)
+
+    def test_message_is_the_event_name(self, read_records):
+        records = read_records()
+        # Sentry titles and groups an event with no exception on this message.
+        logger = get_logger("test")
+        logger.error("upload failed", request_id="r-1", filename="deal-memo.pdf")
+        logger.error("upload failed", request_id="r-2", filename="board-deck.pptx")
+        assert [record.getMessage() for record in records] == ["upload failed", "upload failed"]
+
+    def test_error_line_carries_its_redacted_fields(self, read_records):
+        records = read_records()
+        get_logger("test").error(
+            "upload failed", file_id="f-1", password="x", note="retried with password=hunter2"
+        )
+        (record,) = records
+        assert record.fields["file_id"] == "f-1"
+        assert record.fields["password"] == "[REDACTED]"
+        assert record.fields["note"] == "retried with password=[REDACTED]"
+
+    @pytest.mark.parametrize("call", ["exception", "error_with_exc_info"])
+    def test_error_line_carries_its_exception(self, read_records, call):
+        records = read_records()
+        logger = get_logger("test")
         try:
-            logger.error("upload failed", password="hunter2")
-        finally:
-            logging.getLogger().removeHandler(reader)
-        assert [record.getMessage() for record in records] == ["upload failed"]
-        assert last_line(capsys)["password"] == "[REDACTED]"
+            raise ValueError("bad page")
+        except ValueError as exc:
+            if call == "exception":
+                logger.exception("convert failed")
+            else:
+                logger.error("convert failed", exc_info=(ValueError, exc, exc.__traceback__))
+        (record,) = records
+        assert record.exc_info[1].args == ("bad page",)
+
+    def test_line_below_error_carries_neither(self, read_records):
+        records = read_records()
+        try:
+            raise ValueError("bad page")
+        except ValueError:
+            get_logger("test").warning("convert retried", exc_info=True, file_id="f-1")
+        (record,) = records
+        assert record.getMessage() == "convert retried"
+        assert not hasattr(record, "fields")
+        assert record.exc_info is None
+
+    def test_standard_stream_is_unchanged(self, read_records, capsys):
+        read_records()
+        try:
+            raise ValueError("customer secret text")
+        except ValueError:
+            get_logger("test").exception("convert failed", file_id="f-1")
+        line = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+        assert line["error_type"] == "ValueError"
+        assert "customer secret text" not in json.dumps(line)
+        assert "fields" not in line
 
 
 class TestErrorDiscipline:
