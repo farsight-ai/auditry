@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.7.0 (2026-12-02)
+
+Output change for everything that reads the stdlib record of a line logged
+through auditry, Sentry's logging integration included. The JSON line on
+stdout is unchanged.
+
+### Changed
+
+- **Sentry groups a line on its event name**
+  ([DEV-1266](https://linear.app/farsight-ai/issue/DEV-1266/a-log-line-sent-to-sentry-groups-on-its-event-name-with-its-fields-as)).
+  The record reads as the line's event name: `str(record.msg)` and
+  `record.getMessage()` return `"upload failed"`, not the repr of every field
+  before redaction. Sentry's events and breadcrumbs from auditry's lines carry
+  the event name, so lines with the same name and no exception make one issue,
+  and no unredacted field reaches a title or breadcrumb. README: "Sentry".
+- A line at `error` or above hands the record its fields, redacted as the line
+  is, as a `fields` attribute, which Sentry puts in the event's extra data, and
+  its exception, which `logger.error(..., exc_info=...)` lines did not carry
+  before. Below `error`, the record carries neither.
+- Tests that read `caplog.text` or `getMessage()` for a field value now find
+  only the event name; `caplog.text` now shows the traceback of an error line
+  logged with `exc_info=`.
+
 ## 0.6.7 (2026-11-19)
 
 ### Fixed
