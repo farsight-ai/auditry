@@ -13,19 +13,9 @@ from .logging_config import ExcInfo, _LineEventDict, _set_error_line_sender
 
 
 def send_error_lines_to_sentry() -> None:
-    """Send each line logged through auditry at error or above to Sentry as one event.
-
-    - The event's message is the line's event name, so lines with the same name
-      and no exception make one issue, whatever their fields hold. A line with an
-      exception is an event for that exception, which Sentry groups on its stack
-      trace.
-    - The line's fields, redacted as the line is, are the event's extra data,
-      where an ``EventScrubber`` denylist reaches them.
-    - Sentry's logging integration sends no event of its own for these lines, so
-      a line reaches Sentry once. Lines below error, and lines from stdlib loggers
-      that don't go through auditry, are left to the integration.
-    - A line its logger doesn't emit (logger level, ``logging.disable``) is not
-      sent, nor is one from a logger passed to Sentry's ``ignore_logger``.
+    """Send each line logged through auditry at error or above to Sentry as one event,
+    named by the line's event name and carrying its redacted fields and exception. The
+    README's "Sentry" section says which lines are sent and what each event holds.
 
     Applies to lines logged after the call, for the life of the process.
     """

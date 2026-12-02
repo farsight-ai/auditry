@@ -1075,13 +1075,16 @@ send_error_lines_to_sentry()
 - **Exception**: the line's exception, if it has one. Sentry groups the event
   on its stack trace, and receives the exception message as it is (see
   [Exception Details](#exception-details)).
-- **Level**: `error`, or `fatal` for `critical`. Lines below `error` reach
-  Sentry only as breadcrumbs.
+- **Level**: `error`, or `fatal` for `critical`.
 
 Sentry's logging integration sends no event of its own for these lines, so
-each reaches Sentry once. Lines from plain stdlib loggers are left to it. Don't
-also send exceptions from a [trace handler](#exception-details): each would
-reach Sentry twice.
+each reaches Sentry once. Lines below `error`, and lines from plain stdlib
+loggers, are left to it: by default it makes breadcrumbs of them, and with a
+lowered `event_level` an auditry line becomes an event named after the line,
+without its fields. A line its logger doesn't emit (the logger's level,
+`logging.disable`), or one from a logger passed to Sentry's `ignore_logger`, is
+not sent. Don't also send exceptions from a
+[trace handler](#exception-details): each would reach Sentry twice.
 
 Whether or not you call `send_error_lines_to_sentry()`, anything else that
 reads the stdlib record of a line logged through auditry gets its event name
