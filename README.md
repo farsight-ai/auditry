@@ -1078,12 +1078,12 @@ send_error_lines_to_sentry()
 - **Level**: `error`, or `fatal` for `critical`.
 
 Sentry's logging integration sends no event of its own for these lines, so
-each reaches Sentry once. Lines below `error`, and lines from plain stdlib
-loggers, are left to it: by default it makes breadcrumbs of them, and with a
-lowered `event_level` an auditry line becomes an event named after the line,
-without its fields. A line its logger doesn't emit (the logger's level,
-`logging.disable`), or one from a logger passed to Sentry's `ignore_logger`, is
-not sent. Don't also send exceptions from a
+each reaches Sentry once. Lines below `error` are left to it: by default it
+makes breadcrumbs of them, and with a lowered `event_level` an event named
+after the line, without its fields. Lines from plain stdlib loggers are left to
+it as they would be without auditry. A line its logger doesn't emit (the
+logger's level, `logging.disable`), or one from a logger passed to Sentry's
+`ignore_logger`, is not sent. Don't also send exceptions from a
 [trace handler](#exception-details): each would reach Sentry twice.
 
 Whether or not you call `send_error_lines_to_sentry()`, anything else that
