@@ -23,10 +23,6 @@ This module provides JSON-formatted logging with production-safe defaults:
 - Every line, auditry's and foreign, is redacted just before it is rendered:
   fields whose name matches a redaction pattern, and credentials written into
   the message, other string fields, and exception text.
-- auditry's own records read as their event name to anything but auditry's
-  formatter (Sentry's logging integration, ``caplog``), so the fields stay out
-  of the text those write. :mod:`auditry.sentry` sends error lines to Sentry
-  with their fields.
 - The correlation ID is attached to every log line automatically (from the
   ASGI middleware context or a worker binding — see ``auditry.propagation``).
   Inside an active OpenTelemetry span, so are ``trace_id`` and ``span_id``.
@@ -356,10 +352,12 @@ def _live_exc_info(exc_info: Any) -> ExcInfo | None:
 def _send_error_line(
     logger: Any, method_name: str, event_dict: MutableMapping[str, Any]
 ) -> MutableMapping[str, Any]:
-    """Hand a line at error or above to the error line sender, if one is set."""
+    """Hand a line at error or above to the error line sender, if one is set. A line
+    its stdlib logger won't emit (its level, ``logging.disable``) is not handed on:
+    this runs before stdlib makes that check."""
     sender = _error_line_sender
     level = logging.getLevelNamesMapping().get(str(event_dict.get("level", "")).upper(), 0)
-    if sender is None or level < logging.ERROR:
+    if sender is None or level < logging.ERROR or not logger.isEnabledFor(level):
         return event_dict
     fields = {name: value for name, value in event_dict.items() if name != "exc_info"}
     sender(logger.name, _redact_event(fields), _live_exc_info(event_dict.get("exc_info")))

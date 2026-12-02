@@ -7,6 +7,8 @@ from typing import Any
 
 import pytest
 import sentry_sdk
+from sentry_sdk.integrations import logging as sentry_logging
+from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 from sentry_sdk.transport import Transport
 
@@ -17,9 +19,10 @@ pytestmark = pytest.mark.usefixtures("clean_logging")
 
 
 @pytest.fixture
-def sentry_events() -> Any:
+def sentry_events(request: pytest.FixtureRequest) -> Any:
     """Every event Sentry would send, from a client initialised the way a
-    service does: default integrations, and a denylist that adds filename."""
+    service does: default integrations, and a denylist that adds filename.
+    Parametrized indirectly, the param is extra ``sentry_sdk.init`` options."""
     events: list[dict[str, Any]] = []
 
     class CapturingTransport(Transport):
@@ -30,6 +33,7 @@ def sentry_events() -> Any:
         dsn="https://key@o0.ingest.sentry.io/1",
         transport=CapturingTransport,
         event_scrubber=EventScrubber(denylist=[*DEFAULT_DENYLIST, "filename"], recursive=True),
+        **getattr(request, "param", {}),
     )
     configure_logging(service="svc", environment="prod")
     send_error_lines_to_sentry()
@@ -59,6 +63,43 @@ def test_denylisted_fields_stay_out_of_message_and_title(sentry_events):
     assert event["message"] == "upload failed"
     assert event["extra"]["filename"] == "[Filtered]"
     assert event["extra"]["api_key"] == "[Filtered]"
+
+
+def test_fields_are_redacted_as_the_line_is(sentry_events):
+    # Sentry's scrubber matches keys only; the credential inside this value is
+    # auditry's line redaction at work.
+    get_logger("app.uploads").error("upload failed", note="retried with password=hunter2")
+
+    (event,) = sentry_events
+    assert event["extra"]["note"] == "retried with password=[REDACTED]"
+    assert "hunter2" not in json.dumps(event)
+
+
+@pytest.mark.parametrize(
+    "sentry_events",
+    [{"integrations": [LoggingIntegration(event_level=logging.WARNING)]}],
+    indirect=True,
+)
+def test_lines_below_error_are_left_to_the_logging_integration(sentry_events):
+    get_logger("app.disk").warning("disk low", free_gb=3)
+
+    (event,) = sentry_events
+    assert event["level"] == "warning"
+    assert event["logentry"]["message"] == "disk low"
+
+
+def test_lines_the_logger_does_not_emit_are_not_sent(sentry_events):
+    quiet = logging.getLogger("app.quiet")
+    quiet.setLevel(logging.CRITICAL)
+    sentry_logging.ignore_logger("app.ignored.*")
+    try:
+        get_logger("app.quiet").error("upload failed")
+        get_logger("app.ignored.worker").error("upload failed")
+    finally:
+        quiet.setLevel(logging.NOTSET)
+        sentry_logging._IGNORED_LOGGERS.discard("app.ignored.*")
+
+    assert sentry_events == []
 
 
 def test_breadcrumbs_name_earlier_lines_without_their_fields(sentry_events):
