@@ -1,6 +1,6 @@
 [project]
 name = "auditry"
-version = "0.6.7"
+version = "0.7.0"
 description = "Observability middleware for FastAPI and Quart with request/response logging, request IDs, sensitive data redaction, and OpenTelemetry tracing"
 authors = [
     {name = "Ilana Zane", email = "ilana@farsight-ai.com"},
@@ -43,8 +43,12 @@ otel = [
     "opentelemetry-instrumentation-asgi>=0.66b1",
     "opentelemetry-instrumentation-fastapi>=0.66b1",
 ]
+# auditry.sentry: error lines logged through auditry, sent to Sentry as one event each.
+sentry = [
+    "sentry-sdk>=2.0.0,<3",
+]
 # Every other extra, by reference, so each requirement is pinned in one list.
-all = ["auditry[fastapi,quart,otel]"]
+all = ["auditry[fastapi,quart,otel,sentry]"]
 dev = [
     "pytest>=7.0.0",
     "pytest-asyncio>=0.21.0",

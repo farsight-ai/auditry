@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.7.0 (2026-12-02)
+
+### Added
+
+- **Error lines to Sentry**, with the new `sentry` extra
+  ([DEV-1266](https://linear.app/farsight-ai/issue/DEV-1266/a-log-line-sent-to-sentry-groups-on-its-event-name-with-its-fields-as)).
+  After `auditry.sentry.send_error_lines_to_sentry()`, each line logged
+  through auditry at `error` or above is one Sentry event: its message is the
+  line's event name, so lines with the same name and no exception make one
+  issue; its extra data is the line's fields, redacted as the line is and
+  reachable by an `EventScrubber` denylist; its exception, if any, is the
+  line's. Sentry's logging integration no longer sends its own event for these
+  lines. README: "Sentry".
+
+### Changed
+
+- The stdlib record of a line logged through auditry reads as the line's
+  event name: `str(record.msg)` and `record.getMessage()` return
+  `"upload failed"`, not the repr of every field. Sentry's logging integration
+  reads it that way, so its events and breadcrumbs from auditry's lines carry
+  the event name instead of the unredacted fields, and its events group on the
+  event name. Tests that read `caplog.text` or `getMessage()` for a field value
+  now find only the event name; the JSON line on stdout is unchanged.
+
 ## 0.6.7 (2026-11-19)
 
 ### Fixed

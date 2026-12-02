@@ -23,6 +23,10 @@ This module provides JSON-formatted logging with production-safe defaults:
 - Every line, auditry's and foreign, is redacted just before it is rendered:
   fields whose name matches a redaction pattern, and credentials written into
   the message, other string fields, and exception text.
+- auditry's own records read as their event name to anything but auditry's
+  formatter (Sentry's logging integration, ``caplog``), so the fields stay out
+  of the text those write. :mod:`auditry.sentry` sends error lines to Sentry
+  with their fields.
 - The correlation ID is attached to every log line automatically (from the
   ASGI middleware context or a worker binding — see ``auditry.propagation``).
   Inside an active OpenTelemetry span, so are ``trace_id`` and ``span_id``.
@@ -153,6 +157,19 @@ def set_trace_handler(handler: TraceHandler | None) -> None:
 def get_trace_handler() -> TraceHandler | None:
     """Return the currently registered trace handler, if any."""
     return _trace_handler
+
+
+# Receives ``(logger_name, fields, exc_info)`` for every line auditry logs at error or
+# above: the fields redacted as the line is, and the live exception or None. Set by
+# auditry.sentry.send_error_lines_to_sentry().
+ErrorLineSender = Callable[[str, dict[str, Any], ExcInfo | None], None]
+
+_error_line_sender: ErrorLineSender | None = None
+
+
+def _set_error_line_sender(sender: ErrorLineSender | None) -> None:
+    global _error_line_sender
+    _error_line_sender = sender
 
 
 def _set_config_service(service_name: str | None) -> None:
@@ -326,6 +343,29 @@ def _add_trace_context(
     return event_dict
 
 
+def _live_exc_info(exc_info: Any) -> ExcInfo | None:
+    """The exception a line's ``exc_info`` names: ``True`` is the one being handled, and
+    an ``(type, value, traceback)`` tuple is taken as is. Anything else names none."""
+    if exc_info is True:
+        exc_info = sys.exc_info()
+    if isinstance(exc_info, tuple) and exc_info[0] is not None:
+        return exc_info
+    return None
+
+
+def _send_error_line(
+    logger: Any, method_name: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
+    """Hand a line at error or above to the error line sender, if one is set."""
+    sender = _error_line_sender
+    level = logging.getLevelNamesMapping().get(str(event_dict.get("level", "")).upper(), 0)
+    if sender is None or level < logging.ERROR:
+        return event_dict
+    fields = {name: value for name, value in event_dict.items() if name != "exc_info"}
+    sender(logger.name, _redact_event(fields), _live_exc_info(event_dict.get("exc_info")))
+    return event_dict
+
+
 def _error_type_only(
     logger: Any, method_name: str, event_dict: MutableMapping[str, Any]
 ) -> MutableMapping[str, Any]:
@@ -339,13 +379,8 @@ def _error_type_only(
     development only, the traceback is inlined when
     ``AUDITRY_FULL_TRACEBACKS=true``.
     """
-    exc_info = event_dict.pop("exc_info", None)
-    if not exc_info:
-        return event_dict
-
-    if exc_info is True:
-        exc_info = sys.exc_info()
-    if not (isinstance(exc_info, tuple) and exc_info[0] is not None):
+    exc_info = _live_exc_info(event_dict.pop("exc_info", None))
+    if exc_info is None:
         return event_dict
 
     error_type = exc_info[0].__name__
@@ -380,6 +415,26 @@ def _rename_event_to_message(
     if "event" in event_dict and "message" not in event_dict:
         event_dict["message"] = event_dict.pop("event")
     return event_dict
+
+
+class _LineEventDict(dict[str, Any]):
+    """A line's event dict as the stdlib record carries it, in ``msg``. Its ``str()``
+    is the line's event name, which is what every reader of the record other than
+    auditry's formatter gets: Sentry's logging integration (events, breadcrumbs),
+    pytest's caplog, any other handler. The fields, unredacted at this point, stay
+    out of that text."""
+
+    def __str__(self) -> str:
+        return str(self.get("message", ""))
+
+
+def _wrap_for_formatter(
+    logger: Any, method_name: str, event_dict: MutableMapping[str, Any]
+) -> tuple[tuple[MutableMapping[str, Any]], dict[str, dict[str, Any]]]:
+    """structlog's ``wrap_for_formatter``, with the event dict as a ``_LineEventDict``."""
+    return structlog.stdlib.ProcessorFormatter.wrap_for_formatter(
+        logger, method_name, _LineEventDict(event_dict)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -469,11 +524,14 @@ def configure_logging(
     structlog.configure(
         processors=[
             *schema_processors,
+            # auditry's own records at error or above: to the error line sender
+            # (Sentry), while exc_info is still on the line
+            _send_error_line,
             # auditry's own records: error_type only; full traces go to the
             # gated handler
             _error_type_only,
             # Hand the event dict to the stdlib formatter below for rendering
-            structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
+            _wrap_for_formatter,
         ],
         # Use standard library logging
         wrapper_class=structlog.stdlib.BoundLogger,

@@ -99,6 +99,21 @@ class TestRootSchema:
         for line in lines:
             json.loads(line)  # every line parses independently
 
+    def test_other_handlers_read_the_event_name_only(self, capsys):
+        # Whatever else reads the stdlib record (Sentry's logging integration,
+        # caplog, another handler) gets the event name, not the unredacted fields.
+        logger, _ = configure_and_capture(capsys, service="s")
+        records = []
+        reader = logging.Handler()
+        reader.emit = records.append
+        logging.getLogger().addHandler(reader)
+        try:
+            logger.error("upload failed", password="hunter2")
+        finally:
+            logging.getLogger().removeHandler(reader)
+        assert [record.getMessage() for record in records] == ["upload failed"]
+        assert last_line(capsys)["password"] == "[REDACTED]"
+
 
 class TestErrorDiscipline:
     """error_type only on the standard stream; traces via the hook."""

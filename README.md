@@ -27,6 +27,7 @@ business event extraction, and sensitive data redaction.
 - [User Tracking](#user-tracking)
 - [Business Event Tagging (For Analytics)](#business-event-tagging-for-analytics)
 - [Log Output](#log-output)
+- [Sentry](#sentry)
 - [Sensitive Data Handling](#sensitive-data-handling)
 - [Best Practices](#best-practices)
 - [Example Output: Success vs Failure](#example-output-success-vs-failure)
@@ -64,6 +65,14 @@ pip install 'auditry[otel]'
 ```
 
 See [Tracing (OpenTelemetry)](#tracing-opentelemetry).
+
+### For Sentry
+
+```bash
+pip install 'auditry[sentry]'
+```
+
+See [Sentry](#sentry).
 
 ### For everything
 
@@ -1035,6 +1044,51 @@ with `log_config=None` to keep stdout all JSON:
 uvicorn.run(app, log_config=None)
 ```
 
+## Sentry
+
+With the `sentry` extra, every line logged through auditry (`get_logger()` and
+the middleware) at `error` or above becomes one Sentry event:
+
+```python
+import sentry_sdk
+from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
+
+from auditry import configure_logging
+from auditry.sentry import send_error_lines_to_sentry
+
+sentry_sdk.init(
+    dsn=SENTRY_DSN,
+    send_default_pii=False,
+    # Keys replaced with [Filtered] in an event's extra data, at any depth.
+    event_scrubber=EventScrubber(denylist=DEFAULT_DENYLIST + ["filename"], recursive=True),
+)
+configure_logging(service="my-service-name")
+send_error_lines_to_sentry()
+```
+
+- **Message**: the line's event name. Lines with the same event name and no
+  exception make one Sentry issue, whatever their fields hold, so keep values
+  out of the event name: `logger.error("upload failed", file_id=file_id)`, not
+  `logger.error(f"upload {file_id} failed")`.
+- **Extra data**: the line's fields, redacted as the line is. The
+  `EventScrubber` denylist applies to them.
+- **Exception**: the line's exception, if it has one. Sentry groups the event
+  on its stack trace, and receives the exception message as it is (see
+  [Exception Details](#exception-details)).
+- **Level**: `error`, or `fatal` for `critical`. Lines below `error` reach
+  Sentry only as breadcrumbs.
+
+Sentry's logging integration sends no event of its own for these lines, so
+each reaches Sentry once. Lines from plain stdlib loggers are left to it. Don't
+also send exceptions from a [trace handler](#exception-details): each would
+reach Sentry twice.
+
+Whether or not you call `send_error_lines_to_sentry()`, anything else that
+reads the stdlib record of a line logged through auditry gets its event name
+alone: Sentry's logging integration (its events and breadcrumbs), `caplog`,
+any handler you add. The fields are on the JSON line, and with
+`send_error_lines_to_sentry()` in the Sentry event's extra data.
+
 ## Sensitive Data Handling
 
 ### Automatic Redaction
@@ -1208,12 +1262,9 @@ import traceback
 
 from auditry import set_trace_handler
 
-# An error tracker gets the live exception object:
-set_trace_handler(
-    lambda error_type, exc_info, event_dict: sentry_sdk.capture_exception(exc_info[1])
-)
+# For Sentry, call send_error_lines_to_sentry() instead (see "Sentry" above).
 
-# Or a dedicated logger with its OWN handler, shipping to an encrypted,
+# A dedicated logger with its OWN handler, shipping to an encrypted,
 # access-controlled destination. propagate=False keeps it off the root
 # handler — never write traces back to stdout; that defeats the point.
 secure_logger = logging.getLogger("app.secure-traces")
