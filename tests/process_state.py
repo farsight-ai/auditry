@@ -6,7 +6,6 @@ from asgi_correlation_id import correlation_id
 from auditry.logging_config import (
     _set_config_redaction,
     _set_config_service,
-    _set_error_line_sender,
     _set_logging_redaction,
     _set_strict,
     set_trace_handler,
@@ -20,7 +19,6 @@ def reset_process_state() -> None:
     correlation_id.set(None)
     structlog.contextvars.clear_contextvars()
     set_trace_handler(None)
-    _set_error_line_sender(None)
     _set_config_service(None)
     _set_config_redaction(None, None)
     _set_logging_redaction(None, None)

@@ -155,19 +155,6 @@ def get_trace_handler() -> TraceHandler | None:
     return _trace_handler
 
 
-# Receives ``(logger_name, fields, exc_info)`` for every line auditry logs at error or
-# above: the fields redacted as the line is, and the live exception or None. Set by
-# auditry.sentry.send_error_lines_to_sentry().
-ErrorLineSender = Callable[[str, dict[str, Any], ExcInfo | None], None]
-
-_error_line_sender: ErrorLineSender | None = None
-
-
-def _set_error_line_sender(sender: ErrorLineSender | None) -> None:
-    global _error_line_sender
-    _error_line_sender = sender
-
-
 def _set_config_service(service_name: str | None) -> None:
     global _config_service
     _config_service = service_name
@@ -339,31 +326,6 @@ def _add_trace_context(
     return event_dict
 
 
-def _live_exc_info(exc_info: Any) -> ExcInfo | None:
-    """The exception a line's ``exc_info`` names: ``True`` is the one being handled, and
-    an ``(type, value, traceback)`` tuple is taken as is. Anything else names none."""
-    if exc_info is True:
-        exc_info = sys.exc_info()
-    if isinstance(exc_info, tuple) and exc_info[0] is not None:
-        return exc_info
-    return None
-
-
-def _send_error_line(
-    logger: Any, method_name: str, event_dict: MutableMapping[str, Any]
-) -> MutableMapping[str, Any]:
-    """Hand a line at error or above to the error line sender, if one is set. A line
-    its stdlib logger won't emit (its level, ``logging.disable``) is not handed on:
-    this runs before stdlib makes that check."""
-    sender = _error_line_sender
-    level = logging.getLevelNamesMapping().get(str(event_dict.get("level", "")).upper(), 0)
-    if sender is None or level < logging.ERROR or not logger.isEnabledFor(level):
-        return event_dict
-    fields = {name: value for name, value in event_dict.items() if name != "exc_info"}
-    sender(logger.name, _redact_event(fields), _live_exc_info(event_dict.get("exc_info")))
-    return event_dict
-
-
 def _error_type_only(
     logger: Any, method_name: str, event_dict: MutableMapping[str, Any]
 ) -> MutableMapping[str, Any]:
@@ -373,12 +335,17 @@ def _error_type_only(
     Extracts the exception class name as ``error_type`` and drops the
     traceback from the standard stream (tracebacks and exception messages
     can carry sensitive user content). The live exc_info is handed to the
-    registered trace handler (see :func:`set_trace_handler`) or, for local
-    development only, the traceback is inlined when
-    ``AUDITRY_FULL_TRACEBACKS=true``.
+    registered trace handler (see :func:`set_trace_handler`) and to the stdlib
+    record (see :func:`_wrap_for_formatter`), or, for local development only,
+    the traceback is inlined when ``AUDITRY_FULL_TRACEBACKS=true``.
     """
-    exc_info = _live_exc_info(event_dict.pop("exc_info", None))
-    if exc_info is None:
+    exc_info = event_dict.pop("exc_info", None)
+    if not exc_info:
+        return event_dict
+
+    if exc_info is True:
+        exc_info = sys.exc_info()
+    if not (isinstance(exc_info, tuple) and exc_info[0] is not None):
         return event_dict
 
     error_type = exc_info[0].__name__
@@ -403,6 +370,7 @@ def _error_type_only(
         # single-line while the decoded value stays a real, tool-parseable
         # traceback.
         event_dict["exception"] = "".join(_tb.format_exception(*exc_info))
+    event_dict[_RECORD_EXC_INFO] = exc_info
     return event_dict
 
 
@@ -413,6 +381,14 @@ def _rename_event_to_message(
     if "event" in event_dict and "message" not in event_dict:
         event_dict["message"] = event_dict.pop("event")
     return event_dict
+
+
+# Where _error_type_only leaves a line's live exception for _wrap_for_formatter.
+_RECORD_EXC_INFO = "_record_exc_info"
+
+# The stdlib record attribute holding an error line's redacted fields. Sentry's
+# logging integration copies record attributes into the event's extra data.
+_RECORD_FIELDS = "fields"
 
 
 class _LineEventDict(dict[str, Any]):
@@ -428,11 +404,27 @@ class _LineEventDict(dict[str, Any]):
 
 def _wrap_for_formatter(
     logger: Any, method_name: str, event_dict: MutableMapping[str, Any]
-) -> tuple[tuple[MutableMapping[str, Any]], dict[str, dict[str, Any]]]:
-    """structlog's ``wrap_for_formatter``, with the event dict as a ``_LineEventDict``."""
-    return structlog.stdlib.ProcessorFormatter.wrap_for_formatter(
+) -> tuple[tuple[MutableMapping[str, Any]], dict[str, Any]]:
+    """structlog's ``wrap_for_formatter``, with the event dict as a ``_LineEventDict``.
+
+    A line at error or above also hands the stdlib record its live exception and
+    its fields, redacted as the line is, so a reader of the record such as Sentry's
+    logging integration gets both. auditry's formatter renders neither.
+    """
+    exc_info = event_dict.pop(_RECORD_EXC_INFO, None)
+    args, kwargs = structlog.stdlib.ProcessorFormatter.wrap_for_formatter(
         logger, method_name, _LineEventDict(event_dict)
     )
+    level = logging.getLevelNamesMapping().get(str(event_dict.get("level", "")).upper(), 0)
+    if level < logging.ERROR:
+        return args, kwargs
+    record_kwargs: dict[str, Any] = {
+        **kwargs,
+        "extra": {**kwargs["extra"], _RECORD_FIELDS: _redact_event(event_dict)},
+    }
+    if exc_info is not None:
+        record_kwargs["exc_info"] = exc_info
+    return args, record_kwargs
 
 
 # ---------------------------------------------------------------------------
@@ -522,13 +514,11 @@ def configure_logging(
     structlog.configure(
         processors=[
             *schema_processors,
-            # auditry's own records at error or above: to the error line sender
-            # (Sentry), while exc_info is still on the line
-            _send_error_line,
             # auditry's own records: error_type only; full traces go to the
             # gated handler
             _error_type_only,
-            # Hand the event dict to the stdlib formatter below for rendering
+            # Hand the event dict to the stdlib formatter below for rendering,
+            # and an error line's exception and fields to the stdlib record
             _wrap_for_formatter,
         ],
         # Use standard library logging

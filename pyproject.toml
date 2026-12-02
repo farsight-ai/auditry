@@ -43,12 +43,8 @@ otel = [
     "opentelemetry-instrumentation-asgi>=0.66b1",
     "opentelemetry-instrumentation-fastapi>=0.66b1",
 ]
-# auditry.sentry: error lines logged through auditry, sent to Sentry as one event each.
-sentry = [
-    "sentry-sdk>=2.0.0,<3",
-]
 # Every other extra, by reference, so each requirement is pinned in one list.
-all = ["auditry[fastapi,quart,otel,sentry]"]
+all = ["auditry[fastapi,quart,otel]"]
 dev = [
     "pytest>=7.0.0",
     "pytest-asyncio>=0.21.0",
@@ -57,6 +53,9 @@ dev = [
     # tests/test_server_logging.py starts uvicorn's real logging config, the
     # thing auditry's server-logger handling has to survive.
     "uvicorn>=0.30.0",
+    # tests/test_sentry.py runs Sentry's logging integration against auditry's
+    # records. auditry itself never imports it. 2.x is what services run.
+    "sentry-sdk>=2.0.0,<3",
     "mypy>=1.0.0",
     # Pinned rather than floated: CI, pre-commit and every developer have to
     # agree on what counts as a violation. Bump here and the workflows follow,

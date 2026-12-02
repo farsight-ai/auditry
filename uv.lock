@@ -180,7 +180,6 @@ all = [
     { name = "opentelemetry-instrumentation-fastapi" },
     { name = "opentelemetry-sdk" },
     { name = "quart" },
-    { name = "sentry-sdk" },
     { name = "starlette" },
 ]
 dev = [
@@ -191,6 +190,7 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "pytest-timeout" },
     { name = "ruff" },
+    { name = "sentry-sdk" },
     { name = "shellcheck-py" },
     { name = "shfmt-py" },
     { name = "uvicorn" },
@@ -209,14 +209,11 @@ otel = [
 quart = [
     { name = "quart" },
 ]
-sentry = [
-    { name = "sentry-sdk" },
-]
 
 [package.metadata]
 requires-dist = [
     { name = "asgi-correlation-id", specifier = ">=4.0.0" },
-    { name = "auditry", extras = ["fastapi", "quart", "otel", "sentry"], marker = "extra == 'all'" },
+    { name = "auditry", extras = ["fastapi", "quart", "otel"], marker = "extra == 'all'" },
     { name = "fastapi", marker = "extra == 'fastapi'", specifier = ">=0.100.0" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.24.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0.0" },
@@ -232,14 +229,14 @@ requires-dist = [
     { name = "pytest-timeout", marker = "extra == 'dev'", specifier = ">=2.0.0" },
     { name = "quart", marker = "extra == 'quart'", specifier = ">=0.18.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.16.1" },
-    { name = "sentry-sdk", marker = "extra == 'sentry'", specifier = ">=2.0.0,<3" },
+    { name = "sentry-sdk", marker = "extra == 'dev'", specifier = ">=2.0.0,<3" },
     { name = "shellcheck-py", marker = "extra == 'dev'", specifier = "==0.11.0.1" },
     { name = "shfmt-py", marker = "extra == 'dev'", specifier = "==4.2.0" },
     { name = "starlette", marker = "extra == 'fastapi'", specifier = ">=0.27.0" },
     { name = "structlog", specifier = ">=23.0.0" },
     { name = "uvicorn", marker = "extra == 'dev'", specifier = ">=0.30.0" },
 ]
-provides-extras = ["fastapi", "quart", "otel", "sentry", "all", "dev"]
+provides-extras = ["fastapi", "quart", "otel", "all", "dev"]
 
 [[package]]
 name = "blinker"
